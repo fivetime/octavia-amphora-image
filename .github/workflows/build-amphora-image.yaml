@@ -125,6 +125,25 @@ jobs:
         # thing here and a warm runner may already have them.
         run: |
           set -eux
+          # diskimage-builder hands its environment to root with "sudo -E"
+          # (package-installs reads ARCH that way). sudo-rs, the default
+          # sudo from Ubuntu 25.10 on, ignores -E with a warning, and the
+          # build stops three minutes in at "KeyError: 'ARCH'". The classic
+          # sudo is still shipped there as sudo.ws; make it the one in use.
+          # Probed rather than told by version, so a runner where -E works
+          # is left alone.
+          if ! DIB_SUDO_PROBE=1 sudo -E sh -c 'test "${DIB_SUDO_PROBE:-}" = 1'; then
+            test -x /usr/bin/sudo.ws || {
+              echo "::error::sudo drops the environment with -E and there is" \
+                   "no /usr/bin/sudo.ws to switch to; diskimage-builder" \
+                   "cannot build with this sudo."
+              exit 1; }
+            sudo update-alternatives --set sudo /usr/bin/sudo.ws
+            DIB_SUDO_PROBE=1 sudo -E sh -c 'test "${DIB_SUDO_PROBE:-}" = 1' || {
+              echo "::error::sudo.ws is in use and still drops the" \
+                   "environment with -E"
+              exit 1; }
+          fi
           need=""
           for p in kpartx qemu-utils squashfs-tools debootstrap; do
             dpkg -s "$p" >/dev/null 2>&1 || need="$need $p"
