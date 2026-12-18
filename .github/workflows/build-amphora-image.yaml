@@ -170,7 +170,26 @@ jobs:
           ELEMENTS=$(sed -n 's/^ *export DIB_LOCAL_ELEMENTS="\(.*\)"$/\1/p' \
               playbooks/build.yml | head -1)
           test -n "$DISTRIBUTION_RELEASE" -a -n "$DISTRIBUTION" -a -n "$ELEMENTS"
-          echo "distro=$DISTRIBUTION/$DISTRIBUTION_RELEASE elements=$ELEMENTS"
+          # The octavia ref comes from the playbook's octavia_refs map for the
+          # same reason: a release that has moved to unmaintained/<release>
+          # or to its <release>-eol tag has no stable/<release> to clone. A
+          # release the map does not list builds from stable/<release>, as
+          # in the playbook. PyYAML comes with diskimage-builder, hence the
+          # virtualenv's interpreter.
+          OCTAVIA_REF=$("$RUNNER_TEMP/dib-venv/bin/python" - <<'PY'
+          import os
+          import yaml
+          version = os.environ['VERSION']
+          play = yaml.safe_load(open('playbooks/build.yml'))[0]
+          # A missing map is an error, not an empty one: it means the
+          # playbook changed shape and this step no longer follows it.
+          refs = {str(k): v for k, v in play['vars']['octavia_refs'].items()}
+          print(refs.get(version, 'stable/' + version))
+          PY
+          )
+          test -n "$OCTAVIA_REF"
+          echo "distro=$DISTRIBUTION/$DISTRIBUTION_RELEASE elements=$ELEMENTS" \
+               "octavia=$OCTAVIA_REF"
           # Carried to the manifest step so it records what was actually built.
           {
             echo "AMP_DISTRO=$DISTRIBUTION $DISTRIBUTION_RELEASE"
@@ -183,13 +202,13 @@ jobs:
           export DIB_LOCAL_ELEMENTS_PATH="$PWD/elements/"
 
           rm -rf octavia
-          git clone --depth 1 -b "stable/$VERSION" \
+          git clone --depth 1 -b "$OCTAVIA_REF" \
               https://opendev.org/openstack/octavia octavia
 
           cd octavia/diskimage-create
           bash diskimage-create.sh \
               -a amd64 -b haproxy -d "$DISTRIBUTION_RELEASE" \
-              -g "stable/$VERSION" -i "$DISTRIBUTION" -m \
+              -g "$OCTAVIA_REF" -i "$DISTRIBUTION" -m \
               -o "octavia-amphora-haproxy-$VERSION.qcow2" \
               -s 2 -t qcow2
 
